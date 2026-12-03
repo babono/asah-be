@@ -131,17 +131,25 @@ export function normalise(o: ModelOutput, views: PhotoView[]): PhotoCheckResult 
   const problems = findings.filter((f) => f.status === "problem");
   const judged = findings.filter((f) => f.status !== "not_visible");
 
+  const seen = new Set(o.views_seen);
+  const missingViews = views.filter((v) => !seen.has(v.key));
+
+  // A problem that is visible is real even if an area is missing. Without one,
+  // an area nobody photographed means the AI cannot call it clean: a manager
+  // should look (staff skipping the cubicle photo must not pass as clean).
   let verdict: PhotoCheckResult["verdict"];
   if (!o.photo_usable || !o.right_area) verdict = "unsure";
   else if (problems.length > 0) verdict = "not_clean";
   else if (findings.length > 0 && judged.length === 0) verdict = "unsure";
+  else if (missingViews.length > 0) verdict = "unsure";
   else verdict = "clean";
 
-  const seen = new Set(o.views_seen);
   const reasons = verdict === "not_clean"
     ? problems.map((f) => f.note || f.criterion)
     : verdict === "clean"
     ? ["Semua kriteria terpenuhi"]
+    : missingViews.length > 0 && o.photo_usable && o.right_area
+    ? [`Belum ada foto: ${missingViews.map((v) => v.label).join(", ")}`]
     : o.reasons;
 
   return {
@@ -151,7 +159,7 @@ export function normalise(o: ModelOutput, views: PhotoView[]): PhotoCheckResult 
     photo_usable: o.photo_usable,
     reasons: reasons.slice(0, 3).map(trim),
     findings,
-    views_missing: views.map((v) => v.key).filter((k) => !seen.has(k)),
+    views_missing: missingViews.map((v) => v.key),
     supplies_missing: o.supplies.filter((s) => s.status === "missing").map((s) => trim(s.item)),
   };
 }
