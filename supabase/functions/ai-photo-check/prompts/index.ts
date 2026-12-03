@@ -1,10 +1,10 @@
-import * as cleanV1 from "./clean-v1.ts";
+// clean-v1 (single photo, verdict from the model) was retired by migration
+// 20261203000000_ai_photo_check_v2.sql; its wording is in git history.
+import * as cleanV2 from "./clean-v2.ts";
+import type { Prompt } from "./types.ts";
 
-export type Prompt = {
-  SYSTEM: string;
-  userText: (itemLabel: string, criteria: string) => string;
-};
+export type { Prompt, PromptInput, PhotoView } from "./types.ts";
 
 export const PROMPTS: Record<string, Prompt> = {
-  "clean-v1": cleanV1,
+  "clean-v2": cleanV2,
 };

@@ -206,6 +206,23 @@ The worker (`supabase/functions/ai-photo-check`) claims 10 checks a minute, 3 at
 30 s model timeout; prompts live in `prompts/` by version. Never reword a released prompt: add a
 new version and change `prompt_version`, so the agreement view stays comparable.
 
+## What `20261203000000_ai_photo_check_v2.sql` changes
+
+- **One check per answer**: all photos of an AI item (e.g. a toilet's outside area and the cubicle) are
+  judged together in one model call (max 6 photos).
+- **Per item, three fields** (admin web): `ai_views` (photo areas staff must cover, with optional reference
+  photos: `[{"key","label","reference_media_ids"}]`), `ai_criteria` (the cleanliness standard, one point per
+  line) and `ai_supplies` (one supply per line).
+- **Prompt `clean-v2`**: the model reports each point as `ok` / `problem` / `not_visible`, which areas it
+  saw and each supply's state, with explicit "not a problem" rules (reflections, hanging tissue, wear).
+  The worker derives the verdict: any problem = `not_clean`; nothing judgeable = `unsure`.
+- **Supplies are separate from cleanliness**: `supplies_missing` never changes the verdict; in flag mode it
+  raises a low-severity `Restock: <item>` issue (`restock_issue_id`).
+- **Missing areas** are stored in `views_missing` (e.g. `{inside}`); the app will use this to ask staff
+  for the missing photo before submitting.
+- New result columns: `media_file_ids`, `findings`, `views_missing`, `supplies_missing`.
+  `ai_claim_photo_checks` now returns `photos` (array of `{bucket, object_key}`), `supplies` and `views`.
+
 ## Deploying
 
 There is one Supabase project for the MVP (the live one), so deploys are manual:
@@ -224,7 +241,7 @@ Never change the schema in the dashboard: write a migration, so the repo stays t
 
 ```bash
 npm install
-npm run test:db          # migrations + 120 behaviour checks in PGlite (Postgres in WASM), no Docker
+npm run test:db          # migrations + 125 behaviour checks in PGlite (Postgres in WASM), no Docker
 npm run test:seed        # migrations + seed_demo.sql, then reset and seed again
 npm run check:functions  # type-checks the Edge Functions with Deno
 npm run test:functions   # Edge Function unit tests (model and Supabase faked)
@@ -235,8 +252,8 @@ then `10_behaviour_tests.sql` (40 checks: least privilege, separation of duties,
 practical tests, checklist submit with geofence, issues, anonymous ratings, deactivation) and
 `20_app_support_tests.sql` (25 checks for the second migration), `30_formal_training_tests.sql`
 (33 checks: request, approve, decline rules, visibility by outlet, overlap, expiry, cancel,
-notifications, no direct writes) and `40_ai_photo_check_tests.sql` (22 checks: enqueue, claim,
-flag vs shadow, cost, retries, review rules, false-alarm close, scoping, compliance untouched).
+notifications, no direct writes) and `40_ai_photo_check_tests.sql` (27 checks: enqueue, claim,
+flag vs shadow, cost, retries, review rules, false-alarm close, multi-photo checks, restock issues, scoping, compliance untouched).
 
 Not covered yet: the Edge Functions against live Cloudflare Stream and OneSignal, and pg_cron
 scheduling (the job functions themselves are tested).
