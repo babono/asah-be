@@ -1,23 +1,32 @@
-// One worker run: claim queued checks, judge each photo, save the result.
+// One worker run: claim queued checks, judge each answer's photos together, save the result.
 // Kept free of Deno.env and network clients so it can be tested with fakes;
 // index.ts wires in the real Supabase and model clients.
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
+import type { PhotoView } from "./prompts/index.ts";
 import type { CheckPhoto } from "./provider.ts";
 
 export const BATCH_SIZE = 10;
 export const CONCURRENCY = 3;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Photos sent per answer; extra photos are ignored (logged). */
+export const MAX_PHOTOS = 6;
 
 /** A row returned by rpc ai_claim_photo_checks. */
 export type ClaimedCheck = {
   check_id: string;
-  bucket: string;
-  object_key: string;
+  photos: { bucket: string; object_key: string }[];
   criteria: string;
+  supplies: string | null;
+  views: (PhotoView & { reference_media_ids?: string[] })[];
   item_label: string;
   prompt_version: string;
   locale: string;
 };
+
+/** "- Sabun di wastafel\n• Tisu toilet" -> ["Sabun di wastafel", "Tisu toilet"] */
+export function supplyList(text: string | null): string[] {
+  return (text ?? "").split("\n").map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+}
 
 export type WorkerDeps = {
   workerSecret: string | undefined;
@@ -53,16 +62,23 @@ export async function processCheck(c: ClaimedCheck, deps: WorkerDeps): Promise<b
   const log = deps.log ?? console.log;
   const started = Date.now();
   try {
-    const file = await deps.download(c.bucket, c.object_key);
-    if (file.size > MAX_FILE_BYTES) throw new Error("file too large");
-    const mime = file.type.startsWith("image/") ? file.type : "image/jpeg";
-    const imageDataUrl = `data:${mime};base64,${encodeBase64(new Uint8Array(await file.arrayBuffer()))}`;
+    if (c.photos.length === 0) throw new Error("no photos");
+    if (c.photos.length > MAX_PHOTOS) log(`ai-photo-check ${c.check_id} has ${c.photos.length} photos, using ${MAX_PHOTOS}`);
+    const imageDataUrls: string[] = [];
+    for (const p of c.photos.slice(0, MAX_PHOTOS)) {
+      const file = await deps.download(p.bucket, p.object_key);
+      if (file.size > MAX_FILE_BYTES) throw new Error("file too large");
+      const mime = file.type.startsWith("image/") ? file.type : "image/jpeg";
+      imageDataUrls.push(`data:${mime};base64,${encodeBase64(new Uint8Array(await file.arrayBuffer()))}`);
+    }
 
     const modelStarted = Date.now();
     const out = await deps.checkPhoto!({
-      imageDataUrl,
+      imageDataUrls,
       itemLabel: c.item_label,
       criteria: c.criteria,
+      supplies: supplyList(c.supplies),
+      views: (c.views ?? []).map(({ key, label }) => ({ key, label })),
       promptVersion: c.prompt_version,
     });
     const latency = Date.now() - modelStarted;
@@ -76,7 +92,7 @@ export async function processCheck(c: ClaimedCheck, deps: WorkerDeps): Promise<b
       output_tokens: out.usage.output,
       latency_ms: latency,
     });
-    log(`ai-photo-check ${c.check_id} ${out.result.verdict} ${Date.now() - started}ms`);
+    log(`ai-photo-check ${c.check_id} ${out.result.verdict} photos=${imageDataUrls.length} ${Date.now() - started}ms`);
     return true;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

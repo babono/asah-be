@@ -1,4 +1,4 @@
--- Tests for 20261128000000_ai_photo_check.sql. Uses the fixtures from 10_behaviour_tests.sql.
+-- Tests for the AI photo check migrations (20261128000000, 20261203000000 v2). Uses the fixtures from 10_behaviour_tests.sql.
 \set ON_ERROR_STOP 1
 \set QUIET 1
 grant usage on schema t to service_role;
@@ -38,7 +38,7 @@ select t.ok((select count(*) = 1 from ai_photo_checks where status = 'queued' an
 
 -- Worker (service_role) claims and completes it as "not clean"
 set role service_role;
-select t.ok((select count(*) = 1 from ai_claim_photo_checks(10) where object_key = 'f1/run1/toilet.jpg'),
+select t.ok((select count(*) = 1 from ai_claim_photo_checks(10) where photos -> 0 ->> 'object_key' = 'f1/run1/toilet.jpg'),
             'worker claims the queued check with its file key');
 select t.ok((select count(*) = 0 from ai_claim_photo_checks(10)), 'a running check is not claimed twice');
 select ai_complete_photo_check((select id from ai_photo_checks where run_id = '00000000-0000-0000-0000-0000000003d1'),
@@ -147,6 +147,50 @@ select t.ok((select status = 'fixed' from issues where run_id = '00000000-0000-0
             'an issue already marked fixed is left to the normal accept flow');
 select t.ok((select false_flags = 2 from v_ai_check_agreement where model = 'qwen3-vl-plus'),
             'agreement view counts false flags per model');
+
+-- v2: all photos of one answer are judged together; missing supplies raise a separate restock issue
+update ai_photo_checks set status = 'done' where status = 'queued';
+update checklist_items
+   set ai_views = '[{"key":"outside","label":"Area luar"},{"key":"inside","label":"Bilik toilet"}]',
+       ai_supplies = E'Sabun di wastafel\nTisu toilet'
+ where id = '00000000-0000-0000-0000-0000000003c1';
+insert into checklist_runs (id, template_version_id, outlet_id, shift_date, shift, due_at)
+values ('00000000-0000-0000-0000-0000000003d5', '00000000-0000-0000-0000-0000000003b1', '00000000-0000-0000-0000-0000000000f1', current_date, 'mid', now() + interval '5 hours');
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-000000000001', false);
+insert into media_files (id, bucket, object_key, kind, uploaded_by, outlet_id, status)
+values ('00000000-0000-0000-0000-0000000003e5', 'checklist-photos', 'f1/run5/outside.jpg', 'checklist_photo', auth.uid(), '00000000-0000-0000-0000-0000000000f1', 'ready'),
+       ('00000000-0000-0000-0000-0000000003e6', 'checklist-photos', 'f1/run5/inside.jpg', 'checklist_photo', auth.uid(), '00000000-0000-0000-0000-0000000000f1', 'ready');
+insert into checklist_responses (id, run_id, item_id, answered_by)
+values ('00000000-0000-0000-0000-0000000003f5', '00000000-0000-0000-0000-0000000003d5', '00000000-0000-0000-0000-0000000003c1', auth.uid());
+insert into checklist_response_photos values
+  ('00000000-0000-0000-0000-0000000003f5', '00000000-0000-0000-0000-0000000003e5'),
+  ('00000000-0000-0000-0000-0000000003f5', '00000000-0000-0000-0000-0000000003e6');
+select submit_checklist_run('00000000-0000-0000-0000-0000000003d5', -8.650100, 115.216100);
+reset role;
+select t.ok((select count(*) = 1 and max(cardinality(media_file_ids)) = 2 and max(prompt_version) = 'clean-v2'
+               and max(views_snapshot::text) like '%inside%' and max(supplies_snapshot) like '%Sabun%'
+               from ai_photo_checks where run_id = '00000000-0000-0000-0000-0000000003d5'),
+            'v2: one check per answer, with both photos, the areas and the supplies');
+set role service_role;
+select t.ok((select jsonb_array_length(photos) = 2 and views -> 1 ->> 'key' = 'inside' and supplies like 'Sabun%'
+               from ai_claim_photo_checks(10)),
+            'v2: the worker gets every photo, the areas and the supplies');
+select ai_complete_photo_check((select id from ai_photo_checks where run_id = '00000000-0000-0000-0000-0000000003d5'),
+  '{"verdict":"clean","confidence":0.9,"right_area":true,"photo_usable":true,"reasons":["Semua kriteria terpenuhi"],
+    "findings":[{"criterion":"Lantai kering","status":"ok","note":""}],
+    "views_missing":[],"supplies_missing":["Sabun di wastafel"],
+    "provider":"qwen","model":"qwen3-vl-plus","input_tokens":3000,"output_tokens":200,"latency_ms":4000,"raw":{}}');
+reset role;
+select t.ok((select count(*) = 1 from issues where run_id = '00000000-0000-0000-0000-0000000003d5' and source = 'ai_check'
+               and title = 'Restock: Toilet clean' and severity = 'low' and description like '%Sabun di wastafel%'),
+            'v2: missing soap raises a low-severity restock issue');
+select t.ok((select count(*) = 0 from issues where run_id = '00000000-0000-0000-0000-0000000003d5' and title like 'AI flagged%'),
+            'v2: a clean toilet without soap is not flagged as not clean');
+select t.ok((select issue_id is null and restock_issue_id is not null and supplies_missing = array['Sabun di wastafel']
+               and findings -> 0 ->> 'status' = 'ok'
+               from ai_photo_checks where run_id = '00000000-0000-0000-0000-0000000003d5'),
+            'v2: findings and missing supplies are stored');
 
 -- Compliance score is never touched by AI
 select t.ok((select compliance_pct = 100 from checklist_runs where id = '00000000-0000-0000-0000-0000000003d1'),
