@@ -58,7 +58,7 @@ supabase secrets set \
   AI_PROVIDER=qwen AI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1 \
   AI_MODEL=qwen3-vl-plus AI_API_KEY=... AI_WORKER_SECRET=<random>
 
-supabase functions deploy stream-upload stream-tus-upload stream-playback admin-users
+supabase functions deploy stream-upload stream-tus-upload stream-playback admin-users ai-photo-precheck
 supabase functions deploy stream-webhook push ai-photo-check --no-verify-jwt
 ```
 
@@ -158,6 +158,10 @@ npm run demo:reset
 - AI photo check: staff see nothing. Reviewers (`ai_check.review`) read `ai_photo_checks` for their
   scope and answer with `review_ai_photo_check(p_check, 'clean' | 'not_clean', p_note?)`. Issue
   timelines can contain the event type `dismissed` (AI false alarm closed on review).
+- AI photo pre-check (staff, before submit): `functions/v1/ai-photo-precheck` with
+  `{item_id, images: [base64 JPEG, max 6]}` returns `{checked: true, photo_usable, views_missing: [{key, label}]}`
+  or `{checked: false, reason}`. Only says which photo areas (`ai_views`) are missing, never a verdict.
+  A soft hint: on any error, show nothing and let the person submit.
 
 ## What `20261121000000_app_support.sql` adds
 
