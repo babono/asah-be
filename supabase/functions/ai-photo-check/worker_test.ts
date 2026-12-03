@@ -142,12 +142,21 @@ Deno.test("missing soap is reported separately and does not make it not clean", 
   assertEquals(r.supplies_missing, ["Sabun di wastafel"]);
 });
 
-Deno.test("a photo area nobody photographed is listed as missing", async () => {
+Deno.test("a photo area nobody photographed is missing and makes a clean-looking check unsure", async () => {
   const report = { ...CLEAN, views_seen: ["outside"] };
   const { client } = fakeClient([reply(JSON.stringify(report))]);
   const t = setup(client);
   await t.run();
-  assertEquals(t.completed[0].result.views_missing, ["inside"]);
+  const r = t.completed[0].result;
+  assertEquals(r.views_missing, ["inside"]);
+  assertEquals(r.verdict, "unsure");
+  assertEquals(r.reasons, ["Belum ada foto: Bilik toilet"]);
+});
+
+Deno.test("a visible problem stays not clean even with an area missing", () => {
+  const r = normalise({ ...DIRTY, views_seen: ["outside"] } as never, VIEWS);
+  assertEquals(r.verdict, "not_clean");
+  assertEquals(r.views_missing, ["inside"]);
 });
 
 Deno.test("verdict rules: unusable or wrong place is unsure, nothing visible is unsure", () => {
