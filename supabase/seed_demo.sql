@@ -1,5 +1,6 @@
 -- =============================================================================
--- ASAH demo data (mock): 5 outlets in Bali, 23 people, 6 modules (one with the
+-- ASAH demo data (mock): 3 outlets in Bali (YUME Renon, YUME Kuta, Bandar Nelayan;
+-- two more archived), 23 people, 6 modules (one with the
 -- client's real "3 Seconds Rule of Eye Contact" video), 6 checklists with four
 -- weeks of history, issues, audits, mentorships, ratings and formal trainings.
 --
@@ -605,6 +606,37 @@ insert into public.notifications (user_id, type, title, body, data, created_at) 
    '{"issue_id": "76000000-0000-0000-0000-000000000001"}', now() - interval '50 minutes'),
   (pg_temp.u('6281100000004'), 'issue_fixed', 'Fix waiting for your check', 'Chiller 2 door does not close properly',
    '{"issue_id": "76000000-0000-0000-0000-000000000002"}', now() - interval '40 minutes');
+
+-- Real outlet names (Dec 2026) ---------------------------------------------------
+-- The story above was written for five mock outlets. The client's real
+-- restaurants are YUME and Bandar Nelayan, so the demo ends up as:
+--   Seminyak -> YUME Renon (Denpasar), Canggu -> Bandar Nelayan, Kopi Berlian Kuta -> YUME Kuta.
+-- Sanur's team moves to YUME Kuta; the baristas are deactivated; Sanur, Kopi Berlian
+-- Renon, both mock brands and the coffee checklist are archived (history kept).
+insert into public.brands (id, name) values
+  ('10000000-0000-0000-0000-000000000003', 'YUME'),
+  ('10000000-0000-0000-0000-000000000004', 'Bandar Nelayan');
+update public.outlets set name = 'YUME Renon', brand_id = '10000000-0000-0000-0000-000000000003',
+       area_id = '20000000-0000-0000-0000-000000000002', address = 'Renon, Denpasar', latitude = -8.670500, longitude = 115.233000
+ where id = '30000000-0000-0000-0000-000000000001';
+update public.outlets set name = 'Bandar Nelayan', brand_id = '10000000-0000-0000-0000-000000000004'
+ where id = '30000000-0000-0000-0000-000000000002';
+update public.outlets set name = 'YUME Kuta', brand_id = '10000000-0000-0000-0000-000000000003'
+ where id = '30000000-0000-0000-0000-000000000003';
+update public.checklist_templates set brand_id = '10000000-0000-0000-0000-000000000003'
+ where name = 'Fridge and freezer temperature log';
+update public.profiles set status = 'inactive'
+ where outlet_id in ('30000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000005');
+update public.user_roles set scope_id = '30000000-0000-0000-0000-000000000003'
+ where scope_type = 'outlet' and scope_id = '30000000-0000-0000-0000-000000000004'
+   and user_id in (select id from public.profiles where outlet_id = '30000000-0000-0000-0000-000000000004');
+update public.profiles set outlet_id = '30000000-0000-0000-0000-000000000003'
+ where outlet_id = '30000000-0000-0000-0000-000000000004';
+update public.checklist_templates set archived_at = now() where name = 'Coffee machine cleaning';
+update public.outlets set archived_at = now()
+ where id in ('30000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000005');
+update public.brands set archived_at = now()
+ where id in ('10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002');
 
 -- The seed is not admin activity: start the audit log empty.
 delete from public.admin_audit_log;
