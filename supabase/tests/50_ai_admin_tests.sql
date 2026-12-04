@@ -29,6 +29,8 @@ select t.ok(t.fails($$select set_checklist_item_ai('00000000-0000-0000-0000-0000
             'only example photos can be used as references');
 select t.ok((select count(*) = 1 from admin_audit_log where action = 'set_checklist_item_ai'), 'the change is in the audit log');
 select t.ok((select count(*) > 0 from ai_photo_checks), 'HQ can read AI results');
+select t.ok((select count(*) = 1 from media_files where id = '00000000-0000-0000-0000-0000000003e1'),
+            'HQ can see the photo an AI check judged');
 
 -- Staff: can see the example photo, cannot edit settings or upload examples
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-000000000001', false);
