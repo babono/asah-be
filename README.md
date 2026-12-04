@@ -102,7 +102,7 @@ The kill switch is `app_settings.ai_photo_check.mode = 'off'`; the pilot starts 
 ## Demo
 
 The live project (`ovrmicpviebbysbeupdg`) holds mock data for the client demo from `seed_demo.sql`:
-Dapur Berlian (Seminyak, Canggu, Sanur) and Kopi Berlian (Kuta, Renon), 23 people, six modules and
+YUME (YUME Renon, YUME Kuta) and Bandar Nelayan, 23 people (19 active), six modules and
 four weeks of checklist history, issues, audits and mentor ratings. Only the training video
 "3 Seconds Rule of Eye Contact" is real; it is in Storage (`asah-media/training/8a000000-…-0001.mp4`,
 compressed to 1080p), not Cloudflare Stream yet. `require_geofence` is off so checklists can be
@@ -121,10 +121,10 @@ never called for test numbers) and set **Test phone numbers and OTPs** to
 | 811 0000 001 | Rina Wijaya, HQ admin + HQ trainer | Admin web: setup, modules, checklists, dashboards |
 | 811 0000 002 | Dewi Lestari, Training manager + HR | Admin web: approve "Handling guest complaints", mentor ratings |
 | 811 0000 003 | Budi Santoso, Area manager (Badung, Denpasar) | App: area view, audit visit |
-| 811 0000 004 | Made Ayu Pratiwi, Outlet manager, Seminyak | App: team, accept the chiller fix, assign issues |
-| 811 0000 005 | Komang Adi Saputra, Captain + Mentor, Seminyak | App: mentor Putu (formal training tomorrow; answer Putu's new request), fix the soap dispenser issue |
-| 811 0000 006 | Putu Sari Dewi, new Server, Seminyak (day 4) | App: eye-contact video and quiz, checklists, formal training with Komang |
-| 811 0000 007 | Wayan Darma, Cook + Mentor, Seminyak | App: fridge temperature log, mentee behind on training |
+| 811 0000 004 | Made Ayu Pratiwi, Outlet manager, YUME Renon | App: team, accept the chiller fix, assign issues |
+| 811 0000 005 | Komang Adi Saputra, Captain + Mentor, YUME Renon | App: mentor Putu (formal training tomorrow; answer Putu's new request), fix the soap dispenser issue |
+| 811 0000 006 | Putu Sari Dewi, new Server, YUME Renon (day 4) | App: eye-contact video and quiz, checklists, formal training with Komang |
+| 811 0000 007 | Wayan Darma, Cook + Mentor, YUME Renon | App: fridge temperature log, mentee behind on training |
 
 Dates are relative to when the seed ran, and every day nobody fills the checklists they turn
 "missed". The morning of a demo, start again with fresh dates (deletes everything except roles,
