@@ -17,3 +17,15 @@ verify_jwt = false   # called by pg_cron with Authorization: Bearer <AI_WORKER_S
 
 [functions.ai-photo-precheck]
 verify_jwt = false   # user tokens are ES256 (new signing keys), which the gateway check rejects; handler calls requireUser()
+
+[functions.admin-users]
+verify_jwt = false   # ES256 user tokens; handler calls requireUser()
+
+[functions.stream-upload]
+verify_jwt = false   # ES256 user tokens; handler calls requireUser()
+
+[functions.stream-tus-upload]
+verify_jwt = false   # ES256 user tokens; handler calls requireUser()
+
+[functions.stream-playback]
+verify_jwt = false   # ES256 user tokens; handler calls requireUser()
