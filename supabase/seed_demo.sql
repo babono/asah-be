@@ -613,9 +613,9 @@ insert into public.notifications (user_id, type, title, body, data, created_at) 
 --   Seminyak -> YUME Renon (Denpasar), Canggu -> Bandar Nelayan, Kopi Berlian Kuta -> YUME Kuta.
 -- Sanur's team moves to YUME Kuta; the baristas are deactivated; Sanur, Kopi Berlian
 -- Renon, both mock brands and the coffee checklist are archived (history kept).
-insert into public.brands (id, name) values
-  ('10000000-0000-0000-0000-000000000003', 'YUME'),
-  ('10000000-0000-0000-0000-000000000004', 'Bandar Nelayan');
+insert into public.brands (id, name, theme) values
+  ('10000000-0000-0000-0000-000000000003', 'YUME', 'yume'),
+  ('10000000-0000-0000-0000-000000000004', 'Bandar Nelayan', 'bandar_nelayan');
 update public.outlets set name = 'YUME Renon', brand_id = '10000000-0000-0000-0000-000000000003',
        area_id = '20000000-0000-0000-0000-000000000002', address = 'Renon, Denpasar', latitude = -8.670500, longitude = 115.233000
  where id = '30000000-0000-0000-0000-000000000001';
