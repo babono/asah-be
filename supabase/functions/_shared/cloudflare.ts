@@ -25,6 +25,42 @@ async function cf(path: string, init: RequestInit = {}) {
   return body.result;
 }
 
+/** What the sweep needs from a Stream video (GET /stream/{uid}). */
+export type StreamVideo = {
+  readyToStream: boolean;
+  status?: { state?: string };
+  duration?: number;
+  size?: number;
+};
+
+/** The video, or null when Cloudflare has none with this uid (never uploaded, or already deleted). */
+export async function getVideo(uid: string): Promise<StreamVideo | null> {
+  if (!ACCOUNT_ID || !API_TOKEN) throw new HttpError(500, "Cloudflare Stream is not configured");
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/stream/${uid}`, {
+    headers: { Authorization: `Bearer ${API_TOKEN}` },
+  });
+  if (res.status === 404) {
+    await res.body?.cancel();
+    return null;
+  }
+  const body = await res.json();
+  if (!res.ok || body.success === false) {
+    throw new HttpError(502, `Cloudflare Stream: ${JSON.stringify(body.errors ?? body)}`);
+  }
+  return body.result as StreamVideo;
+}
+
+/** Deletes the video and any unfinished upload; a video that is already gone is fine. */
+export async function deleteVideo(uid: string): Promise<void> {
+  if (!ACCOUNT_ID || !API_TOKEN) throw new HttpError(500, "Cloudflare Stream is not configured");
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/stream/${uid}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${API_TOKEN}` },
+  });
+  await res.body?.cancel();
+  if (!res.ok && res.status !== 404) throw new HttpError(502, `Cloudflare Stream: delete ${uid} failed (${res.status})`);
+}
+
 /** One-time upload URL the app POSTs the file to (multipart, field "file"). */
 export async function createDirectUpload(opts: { maxDurationSeconds: number; meta: Record<string, string> }) {
   const result = await cf("/direct_upload", {

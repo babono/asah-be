@@ -20,6 +20,7 @@ supabase/
     stream-tus-upload resumable tus upload (any size) + media_files row; used by the app and the admin web
     stream-playback   signed HLS / MP4 URLs, only if the caller can read the media_files row
     stream-webhook    Cloudflare callback: marks videos ready / failed with duration
+    stream-sweep      hourly: clears uploads abandoned for 2 hours, repairs rows whose webhook was missed
     admin-users       creates staff accounts (one or a spreadsheet import) with the Staff role
     push              sends each new notifications row through OneSignal
   tests/              behaviour tests, run in PGlite (npm run test:db)
@@ -56,10 +57,10 @@ supabase secrets set \
   CLOUDFLARE_STREAM_WEBHOOK_SECRET=... CLOUDFLARE_STREAM_SIGNING_KEY_ID=... CLOUDFLARE_STREAM_SIGNING_JWK=... \
   ONESIGNAL_APP_ID=... ONESIGNAL_REST_API_KEY=... PUSH_HOOK_SECRET=<random> \
   AI_PROVIDER=qwen AI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1 \
-  AI_MODEL=qwen3-vl-plus AI_API_KEY=... AI_WORKER_SECRET=<random>
+  AI_MODEL=qwen3-vl-plus AI_API_KEY=... AI_WORKER_SECRET=<random> MEDIA_SWEEP_SECRET=<random>
 
 # User tokens are ES256, which the gateway's verify_jwt rejects; every function checks the caller itself.
-supabase functions deploy stream-upload stream-tus-upload stream-playback stream-webhook \
+supabase functions deploy stream-upload stream-tus-upload stream-playback stream-webhook stream-sweep \
   admin-users ai-photo-precheck push ai-photo-check --no-verify-jwt
 ```
 
@@ -87,6 +88,23 @@ curl -X POST "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/stream/keys
 Pipeline: the app and admin upload in resumable chunks (`stream-tus-upload`, row `uploading`) →
 Cloudflare transcodes → `stream-webhook` marks the row `ready` (or `failed`) with duration and size →
 `stream-playback` returns signed HLS, thumbnail and MP4 URLs to anyone who may read the row.
+
+Uploads that never finish leave a row in `uploading`. `stream-sweep` checks every row still
+uploading or processing 2 hours after it was created: finished at Cloudflare → `ready` (missed
+webhook), error → `failed`, still transcoding → left alone, never uploaded → the Cloudflare upload
+and the row are deleted (`failed` instead if a lesson or submission points at it). Schedule it with
+the same secret in Vault:
+
+```sql
+select vault.create_secret('<MEDIA_SWEEP_SECRET>', 'media_sweep_secret');
+select cron.schedule('asah-stream-sweep', '20 * * * *', $$
+  select net.http_post(
+    url     := 'https://<ref>.supabase.co/functions/v1/stream-sweep',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+                 'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'media_sweep_secret')),
+    body    := '{}'::jsonb)
+$$);
+```
 
 **Push**: store the hook in Vault so the `notifications_push` trigger can call the `push` function.
 Until then notifications still show in the app's inbox.
