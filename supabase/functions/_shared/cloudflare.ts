@@ -38,9 +38,50 @@ export async function createDirectUpload(opts: { maxDurationSeconds: number; met
   return { uid: result.uid as string, uploadURL: result.uploadURL as string };
 }
 
+// Signing key (POST /stream/keys, once): playback tokens are then signed here
+// instead of one API call per view. Cloudflare recommends this above ~1,000
+// views a day. Without it, tokens come from the /token API.
+const SIGNING_KEY_ID = Deno.env.get("CLOUDFLARE_STREAM_SIGNING_KEY_ID");
+const SIGNING_JWK = Deno.env.get("CLOUDFLARE_STREAM_SIGNING_JWK"); // the "jwk" field, base64 as returned
+
+const b64url = (bytes: Uint8Array | string) =>
+  btoa(typeof bytes === "string" ? bytes : String.fromCharCode(...bytes))
+    .replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+
+/**
+ * RS256 token for one video, as Cloudflare documents for signing keys:
+ * https://developers.cloudflare.com/stream/viewing-videos/securing-your-stream/#option-2-using-a-signing-key-to-create-signed-tokens
+ */
+export async function signLocally(
+  key: { id: string; jwkBase64: string },
+  uid: string,
+  claims: { exp: number; downloadable?: boolean },
+): Promise<string> {
+  const jwk = JSON.parse(atob(key.jwkBase64));
+  const cryptoKey = await crypto.subtle.importKey(
+    "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const header = b64url(JSON.stringify({ alg: "RS256", kid: key.id }));
+  const payload = b64url(JSON.stringify({
+    sub: uid,
+    kid: key.id,
+    exp: claims.exp,
+    nbf: Math.floor(Date.now() / 1000) - 60,
+    ...(claims.downloadable ? { downloadable: true } : {}),
+  }));
+  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", cryptoKey, new TextEncoder().encode(`${header}.${payload}`));
+  return `${header}.${payload}.${b64url(new Uint8Array(sig))}`;
+}
+
 /** Short-lived signed token for a video that requires signed URLs. */
 export async function signedToken(uid: string, opts: { downloadable?: boolean; ttlSeconds?: number } = {}) {
   const exp = Math.floor(Date.now() / 1000) + (opts.ttlSeconds ?? 3600);
+  if (SIGNING_KEY_ID && SIGNING_JWK) {
+    const token = await signLocally({ id: SIGNING_KEY_ID, jwkBase64: SIGNING_JWK }, uid, {
+      exp,
+      downloadable: opts.downloadable,
+    });
+    return { token, exp };
+  }
   const result = await cf(`/${uid}/token`, {
     method: "POST",
     body: JSON.stringify({ exp, downloadable: opts.downloadable ?? false }),

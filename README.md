@@ -16,8 +16,8 @@ supabase/
     20261121000000_app_support.sql       additions found while building the app (below)
     20261123000000_formal_trainings.sql  formal training sessions between mentor and trainee (below)
   functions/
-    stream-upload     Cloudflare Stream basic direct upload (≤200 MB) + media_files row; used by the phone app
-    stream-tus-upload resumable tus upload (any size) + media_files row; used by the admin web
+    stream-upload     Cloudflare Stream basic direct upload (≤200 MB) + media_files row
+    stream-tus-upload resumable tus upload (any size) + media_files row; used by the app and the admin web
     stream-playback   signed HLS / MP4 URLs, only if the caller can read the media_files row
     stream-webhook    Cloudflare callback: marks videos ready / failed with duration
     admin-users       creates staff accounts (one or a spreadsheet import) with the Staff role
@@ -53,24 +53,40 @@ In the dashboard:
 ```bash
 supabase secrets set \
   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_STREAM_API_TOKEN=... CLOUDFLARE_STREAM_CUSTOMER_CODE=... \
-  CLOUDFLARE_STREAM_WEBHOOK_SECRET=... \
+  CLOUDFLARE_STREAM_WEBHOOK_SECRET=... CLOUDFLARE_STREAM_SIGNING_KEY_ID=... CLOUDFLARE_STREAM_SIGNING_JWK=... \
   ONESIGNAL_APP_ID=... ONESIGNAL_REST_API_KEY=... PUSH_HOOK_SECRET=<random> \
   AI_PROVIDER=qwen AI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1 \
   AI_MODEL=qwen3-vl-plus AI_API_KEY=... AI_WORKER_SECRET=<random>
 
-supabase functions deploy stream-upload stream-tus-upload stream-playback admin-users ai-photo-precheck
-supabase functions deploy stream-webhook push ai-photo-check --no-verify-jwt
+# User tokens are ES256, which the gateway's verify_jwt rejects; every function checks the caller itself.
+supabase functions deploy stream-upload stream-tus-upload stream-playback stream-webhook \
+  admin-users ai-photo-precheck push ai-photo-check --no-verify-jwt
 ```
 
 **Cloudflare Stream**: create an API token with *Stream: Edit*. The customer code is in any Stream
-URL (`https://customer-<code>.cloudflarestream.com/...`). Videos require signed URLs. Register the
-webhook and store the returned secret as `CLOUDFLARE_STREAM_WEBHOOK_SECRET`:
+URL (`https://customer-<code>.cloudflarestream.com/...`). Stream stores the original, transcodes it to
+an adaptive HLS ladder (compressed renditions up to the source resolution) and, when asked, an MP4
+for offline viewing. Videos require signed URLs. Register the webhook and store the returned secret
+as `CLOUDFLARE_STREAM_WEBHOOK_SECRET`:
 
 ```bash
 curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/stream/webhook" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"notificationUrl":"https://<ref>.supabase.co/functions/v1/stream-webhook"}'
 ```
+
+Optional but recommended: a signing key, so playback URLs are signed inside the function instead of
+one Cloudflare API call per video. Store `result.id` as `CLOUDFLARE_STREAM_SIGNING_KEY_ID` and
+`result.jwk` (the base64 string as returned) as `CLOUDFLARE_STREAM_SIGNING_JWK`:
+
+```bash
+curl -X POST "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/stream/keys" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Pipeline: the app and admin upload in resumable chunks (`stream-tus-upload`, row `uploading`) →
+Cloudflare transcodes → `stream-webhook` marks the row `ready` (or `failed`) with duration and size →
+`stream-playback` returns signed HLS, thumbnail and MP4 URLs to anyone who may read the row.
 
 **Push**: store the hook in Vault so the `notifications_push` trigger can call the `push` function.
 Until then notifications still show in the app's inbox.
