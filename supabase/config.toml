@@ -27,5 +27,8 @@ verify_jwt = false   # ES256 user tokens; handler calls requireUser()
 [functions.stream-tus-upload]
 verify_jwt = false   # ES256 user tokens; handler calls requireUser()
 
+[functions.stream-sweep]
+verify_jwt = false   # called by pg_cron with Authorization: Bearer <MEDIA_SWEEP_SECRET>
+
 [functions.stream-playback]
 verify_jwt = false   # ES256 user tokens; handler calls requireUser()
