@@ -169,13 +169,27 @@ insert into public.quiz_questions (quiz_id, question_id, sort) values
   ('72000000-0000-0000-0000-000000000004', '73000000-0000-0000-0000-000000000008', 1),
   ('72000000-0000-0000-0000-000000000004', '73000000-0000-0000-0000-000000000009', 2);
 
-insert into public.rubric_criteria (module_version_id, title, description, sort) values
-  ('71000000-0000-0000-0000-000000000003', 'Cutlery in the right place', 'Fork left, knife and spoon right, dessert spoon above', 0),
-  ('71000000-0000-0000-0000-000000000003', 'Glassware polished and placed', null, 1),
-  ('71000000-0000-0000-0000-000000000003', 'Done within 2 minutes', null, 2),
-  ('71000000-0000-0000-0000-000000000005', 'Dose and tamp', null, 0),
-  ('71000000-0000-0000-0000-000000000005', 'Extraction time 25–30 s', null, 1),
-  ('71000000-0000-0000-0000-000000000005', 'Clean station afterwards', null, 2);
+insert into public.rubric_criteria (module_version_id, title, description, sort, ai_check_enabled, ai_criteria, ai_step) values
+  ('71000000-0000-0000-0000-000000000003', 'Cutlery in the right place', 'Fork left, knife and spoon right, dessert spoon above', 0,
+   true, 'Fork on the left of the plate; knife (blade facing the plate) and spoon on the right; dessert spoon above the plate, handle to the right; cutlery about 2 cm from the table edge', 'cutlery'),
+  ('71000000-0000-0000-0000-000000000003', 'Glassware polished and placed', null, 1,
+   true, 'Water glass placed above the tip of the knife, upright, with no visible smudges or water marks', 'glass'),
+  ('71000000-0000-0000-0000-000000000003', 'Done within 2 minutes', null, 2, false, null, null),
+  ('71000000-0000-0000-0000-000000000005', 'Dose and tamp', null, 0, false, null, null),
+  ('71000000-0000-0000-0000-000000000005', 'Extraction time 25–30 s', null, 1, false, null, null),
+  ('71000000-0000-0000-0000-000000000005', 'Clean station afterwards', null, 2, false, null, null);
+
+-- Recording guide for the table setting practical: the app shows the setup,
+-- then the steps; the trainee taps Next at each step while recording.
+update public.module_versions set practical_guide = '{
+  "setup": "Put the phone on a stand at table height, about 2 m away, in landscape. The whole table must be in frame. Good light, no guests in the way.",
+  "steps": [
+    {"key": "cutlery", "title": "Set the cutlery", "hint": "Napkin, fork, knife, spoon and dessert spoon for one cover"},
+    {"key": "glass", "title": "Place the glass", "hint": "Polish it, then place it above the knife"}
+  ],
+  "min_seconds": 20,
+  "max_seconds": 300
+}' where id = '71000000-0000-0000-0000-000000000003';
 
 insert into public.learning_paths (id, position_id, name) values
   ('74000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000001', 'Server path'),
