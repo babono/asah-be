@@ -21,6 +21,7 @@ supabase/
     stream-playback   signed HLS / MP4 URLs, only if the caller can read the media_files row
     stream-webhook    Cloudflare callback: marks videos ready / failed with duration
     stream-sweep      hourly: clears uploads abandoned for 2 hours, repairs rows whose webhook was missed
+    ai-practical-check every minute: AI check of practical test videos (shadow mode, see below)
     admin-users       creates staff accounts (one or a spreadsheet import) with the Staff role
     push              sends each new notifications row through OneSignal
   tests/              behaviour tests, run in PGlite (npm run test:db)
@@ -60,7 +61,7 @@ supabase secrets set \
   AI_MODEL=qwen3-vl-plus AI_API_KEY=... AI_WORKER_SECRET=<random> MEDIA_SWEEP_SECRET=<random>
 
 # User tokens are ES256, which the gateway's verify_jwt rejects; every function checks the caller itself.
-supabase functions deploy stream-upload stream-tus-upload stream-playback stream-webhook stream-sweep \
+supabase functions deploy stream-upload stream-tus-upload stream-playback stream-webhook stream-sweep ai-practical-check \
   admin-users ai-photo-precheck push ai-photo-check --no-verify-jwt
 ```
 
@@ -129,6 +130,15 @@ select cron.schedule('asah-ai-photo-check', '* * * * *', $$
     body    := '{}'::jsonb)
 $$);
 select cron.schedule('asah-ai-requeue', '*/10 * * * *', $$select app.requeue_stale_ai_checks()$$);
+-- Practical test videos: same secret, its own worker
+select cron.schedule('asah-ai-practical-check', '* * * * *', $$
+  select net.http_post(
+    url     := 'https://<ref>.supabase.co/functions/v1/ai-practical-check',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+                 'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'ai_worker_secret')),
+    body    := '{}'::jsonb, timeout_milliseconds := 5000)
+$$);
+select cron.schedule('asah-ai-practical-requeue', '*/10 * * * *', $$select app.requeue_stale_ai_practical_checks()$$);
 ```
 
 The kill switch is `app_settings.ai_photo_check.mode = 'off'`; the pilot starts in `shadow`.
@@ -192,6 +202,18 @@ npm run demo:reset
 - AI photo check: staff see nothing. Reviewers (`ai_check.review`) read `ai_photo_checks` for their
   scope and answer with `review_ai_photo_check(p_check, 'clean' | 'not_clean', p_note?)`. Issue
   timelines can contain the event type `dismissed` (AI false alarm closed on review).
+- Practical test recording guide: `module_versions.practical_guide` =
+  `{setup, example_media_id?, steps: [{key, title, hint?}], min_seconds?, max_seconds?}` (authors edit it
+  on drafts). Show the setup, record, and let the trainee tap Next at each step; submit with
+  `submit_practical(p_assignment, p_media, p_steps => [{"key": "cutlery", "at": 0}, {"key": "glass", "at": 31.2}])`
+  (seconds into the video; the two-argument call still works).
+- AI practical check (shadow mode): rubric lines with `ai_check_enabled` have their own standard
+  (`ai_criteria`) and step (`ai_step`, null = whole video). After a submission, once its video is
+  ready, `ai-practical-check` takes still frames of each step from Cloudflare (1 per second, max 90
+  per step, 480p) and stores in `ai_practical_checks.results` one `{criterion_id, verdict: pass|redo|unsure,
+  at_seconds, note}` per line. Anyone who can see the submission can read it (show it to the mentor
+  next to each line, with a jump to `at_seconds`). It never scores: the mentor scores every line, and
+  `v_ai_practical_agreement` compares the two. No sound: lines about speech should stay mentor-only.
 - AI photo pre-check (staff, before submit): `functions/v1/ai-photo-precheck` with
   `{item_id, images: [base64 JPEG, max 6]}` returns `{checked: true, photo_usable, views_missing: [{key, label}]}`
   or `{checked: false, reason}`. Only says which photo areas (`ai_views`) are missing, never a verdict.

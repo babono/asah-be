@@ -15,6 +15,9 @@ verify_jwt = false
 [functions.ai-photo-check]
 verify_jwt = false   # called by pg_cron with Authorization: Bearer <AI_WORKER_SECRET>
 
+[functions.ai-practical-check]
+verify_jwt = false   # called by pg_cron with Authorization: Bearer <AI_WORKER_SECRET>
+
 [functions.ai-photo-precheck]
 verify_jwt = false   # user tokens are ES256 (new signing keys), which the gateway check rejects; handler calls requireUser()
 
