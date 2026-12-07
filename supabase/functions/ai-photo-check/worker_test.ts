@@ -1,6 +1,14 @@
 // deno test supabase/functions/ai-photo-check   (no network, no Supabase: everything is faked)
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
-import { type ChatClient, type ChatResponse, createPhotoChecker, extractJson, normalise } from "./provider.ts";
+import {
+  type ChatClient,
+  type ChatResponse,
+  createPhotoChecker,
+  extractJson,
+  mergeOutputs,
+  type ModelOutput,
+  normalise,
+} from "./provider.ts";
 import { type ClaimedCheck, handle, MAX_FILE_BYTES, MAX_PHOTOS, supplyList, type WorkerDeps } from "./worker.ts";
 
 const SECRET = "test-secret";
@@ -284,4 +292,62 @@ Deno.test("supply lists accept bullets and numbering", () => {
 Deno.test("extractJson handles braces inside strings", () => {
   assertEquals(extractJson('ok {"reasons":["a } b"],"n":1} trailing {x}'), { reasons: ["a } b"], n: 1 });
   assertEquals(extractJson("no json"), undefined);
+});
+
+// ---------- clean-v4: one call per photo, answers merged ----------
+
+const V4 = { ...CHECK, prompt_version: "clean-v4" };
+const OUTSIDE_OK = { ...CLEAN, views_seen: ["outside"], findings: [CLEAN.findings[0], { criterion: "Kloset bersih", status: "not_visible", note: "" }] };
+const INSIDE_RUST = {
+  ...CLEAN,
+  views_seen: ["inside"],
+  findings: [
+    { criterion: "Lantai kering", status: "problem", note: "Ada karat di dinding dekat pipa bidet" },
+    { criterion: "Kloset bersih", status: "ok", note: "" },
+  ],
+  supplies: [{ item: "Sabun di wastafel", status: "not_visible" }, { item: "Tisu toilet", status: "ok" }],
+  confidence: 0.7,
+};
+
+Deno.test("clean-v4 sends each photo in its own request and merges the answers", async () => {
+  const { client, calls } = fakeClient([reply(JSON.stringify(OUTSIDE_OK)), reply(JSON.stringify(INSIDE_RUST))]);
+  const t = setup(client, { claimed: [V4] });
+  await t.run();
+  assertEquals(calls.length, 2);
+  for (const c of calls) assertEquals(userContent(c).filter((p) => p.type === "image_url").length, 1);
+  const r = t.completed[0].result as Record<string, unknown>;
+  assertEquals(r.verdict, "not_clean");
+  assertEquals(r.reasons, ["Ada karat di dinding dekat pipa bidet"]);
+  assertEquals(r.views_missing, []); // each area was seen in one of the photos
+  assertEquals(r.input_tokens, 3000); // usage of both calls
+});
+
+Deno.test("merge: a problem in any photo wins, ok beats not visible, supplies ok if seen anywhere", () => {
+  const m = mergeOutputs([OUTSIDE_OK, INSIDE_RUST] as ModelOutput[]);
+  assertEquals(m.findings.map((f) => f.status), ["problem", "ok"]);
+  assertEquals(m.findings[0].note, "Ada karat di dinding dekat pipa bidet");
+  assertEquals(m.supplies.map((x) => x.status), ["ok", "ok"]);
+  assertEquals(m.views_seen.sort(), ["inside", "outside"]);
+  assertEquals(m.confidence, 0.7);
+});
+
+Deno.test("merge: notes of the same problem in several photos are joined once each", () => {
+  const a = { ...DIRTY, findings: [{ criterion: "Lantai kering", status: "problem", note: "Genangan" }, DIRTY.findings[1]] };
+  const b = { ...DIRTY, findings: [{ criterion: "Lantai kering", status: "problem", note: "Noda di sudut" }, DIRTY.findings[1]] };
+  const m = mergeOutputs([a, b, a] as ModelOutput[]);
+  assertEquals(m.findings[0].note, "Genangan; Noda di sudut");
+});
+
+Deno.test("merge: unusable or wrong-place photos are left out; if all are, the first answer stands", () => {
+  const blurry = { ...DIRTY, photo_usable: false };
+  assertEquals(mergeOutputs([blurry, CLEAN] as ModelOutput[]), CLEAN as ModelOutput);
+  const wrong = { ...CLEAN, right_area: false };
+  assertEquals(mergeOutputs([blurry, wrong] as ModelOutput[]), blurry as ModelOutput);
+});
+
+Deno.test("clean-v4 with a single photo makes one request", async () => {
+  const { client, calls } = fakeClient([reply(JSON.stringify(CLEAN))]);
+  const t = setup(client, { claimed: [{ ...V4, photos: [CHECK.photos[0]] }] });
+  await t.run();
+  assertEquals(calls.length, 1);
 });

@@ -94,26 +94,79 @@ export function createPhotoChecker(
     const prompt = PROMPTS[promptVersion];
     if (!prompt) throw new Error(`unknown prompt version ${promptVersion}`);
     if (imageDataUrls.length === 0) throw new Error("no photos");
-    const messages = [
-      { role: "system", content: prompt.SYSTEM },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: prompt.userText({ itemLabel, criteria, supplies, views }) },
-          ...imageDataUrls.map((url) => ({ type: "image_url", image_url: { url } })),
-        ],
-      },
-    ];
-
+    const text = prompt.userText({ itemLabel, criteria, supplies, views });
     const usage = { input: 0, output: 0 };
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await call(messages);
-      usage.input += res.usage?.prompt_tokens ?? 0;
-      usage.output += res.usage?.completion_tokens ?? 0;
-      const parsed = ModelOutputSchema.safeParse(extractJson(res.choices[0]?.message?.content ?? ""));
-      if (parsed.success) return { result: normalise(parsed.data, views), raw: parsed.data, usage, model };
+
+    async function ask(urls: string[]): Promise<ModelOutput> {
+      const messages = [
+        { role: "system", content: prompt.SYSTEM },
+        {
+          role: "user",
+          content: [{ type: "text", text }, ...urls.map((url) => ({ type: "image_url", image_url: { url } }))],
+        },
+      ];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await call(messages);
+        usage.input += res.usage?.prompt_tokens ?? 0;
+        usage.output += res.usage?.completion_tokens ?? 0;
+        const parsed = ModelOutputSchema.safeParse(extractJson(res.choices[0]?.message?.content ?? ""));
+        if (parsed.success) return parsed.data;
+      }
+      throw new Error("model returned invalid output twice");
     }
-    throw new Error("model returned invalid output twice");
+
+    if (prompt.perPhoto && imageDataUrls.length > 1) {
+      const perPhoto = await Promise.all(imageDataUrls.map((url) => ask([url])));
+      const merged = mergeOutputs(perPhoto);
+      return { result: normalise(merged, views), raw: { merged, per_photo: perPhoto }, usage, model };
+    }
+    const out = await ask(imageDataUrls);
+    return { result: normalise(out, views), raw: out, usage, model };
+  };
+}
+
+/**
+ * Combines the answers for each photo of one check (per-photo prompts):
+ * - only usable photos of the right place count; if none, the first answer stands
+ * - a point is a problem if any photo shows one, else ok if any photo shows it fine,
+ *   else not visible; points are matched by position (one per line of the standard)
+ * - a supply is ok if any photo shows it, missing only if never seen ok
+ * - areas seen are the union; confidence is the lowest
+ */
+export function mergeOutputs(outs: ModelOutput[]): ModelOutput {
+  const counted = outs.filter((o) => o.photo_usable && o.right_area);
+  if (counted.length === 0) return outs[0];
+  if (counted.length === 1) return counted[0];
+
+  const rank = { problem: 2, ok: 1, not_visible: 0 } as const;
+  const findings: ModelOutput["findings"] = [];
+  const n = Math.max(...counted.map((o) => o.findings.length));
+  for (let i = 0; i < n; i++) {
+    const at = counted.map((o) => o.findings[i]).filter((f): f is ModelOutput["findings"][number] => Boolean(f));
+    const status = at.reduce<Finding["status"]>((best, f) => (rank[f.status] > rank[best] ? f.status : best), "not_visible");
+    const notes = [...new Set(at.filter((f) => f.status === status).map((f) => f.note.trim()).filter(Boolean))];
+    findings.push({ criterion: at[0].criterion, status, note: status === "ok" ? "" : notes.join("; ") });
+  }
+
+  const supplyRank = { ok: 2, missing: 1, not_visible: 0 } as const;
+  const supplies: ModelOutput["supplies"] = [];
+  const m = Math.max(0, ...counted.map((o) => o.supplies.length));
+  for (let i = 0; i < m; i++) {
+    const at = counted.map((o) => o.supplies[i]).filter((x): x is ModelOutput["supplies"][number] => Boolean(x));
+    type SupplyStatus = ModelOutput["supplies"][number]["status"];
+    const status = at.reduce<SupplyStatus>((best, x) => (supplyRank[x.status] > supplyRank[best] ? x.status : best), "not_visible");
+    supplies.push({ item: at[0].item, status });
+  }
+
+  const problems = findings.filter((f) => f.status === "problem");
+  return {
+    photo_usable: true,
+    right_area: true,
+    views_seen: [...new Set(counted.flatMap((o) => o.views_seen))],
+    findings,
+    supplies,
+    confidence: Math.min(...counted.map((o) => o.confidence)),
+    reasons: problems.length ? problems.map((f) => f.note || f.criterion) : ["Semua kriteria terpenuhi"],
   };
 }
 
