@@ -168,7 +168,7 @@ insert into checklist_response_photos values
   ('00000000-0000-0000-0000-0000000003f5', '00000000-0000-0000-0000-0000000003e6');
 select submit_checklist_run('00000000-0000-0000-0000-0000000003d5', -8.650100, 115.216100);
 reset role;
-select t.ok((select count(*) = 1 and max(cardinality(media_file_ids)) = 2 and max(prompt_version) = 'clean-v3'
+select t.ok((select count(*) = 1 and max(cardinality(media_file_ids)) = 2 and max(prompt_version) = 'clean-v4'
                and max(views_snapshot::text) like '%inside%' and max(supplies_snapshot) like '%Sabun%'
                from ai_photo_checks where run_id = '00000000-0000-0000-0000-0000000003d5'),
             'v2: one check per answer, with both photos, the areas and the supplies');
