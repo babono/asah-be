@@ -23,6 +23,12 @@ select t.ok(t.fails($$insert into rubric_criteria (module_version_id, title, ai_
   values ('00000000-0000-0000-0000-0000000071e1', 'x', true)$$), 'an AI line needs a standard');
 select t.ok(t.fails($$update module_versions set practical_guide = '[]' where id = '00000000-0000-0000-0000-0000000071e1'$$),
             'the guide must be an object');
+-- "Place the glass" is a movement line; lines are still by default.
+update rubric_criteria set ai_check_kind = 'movement' where id = '00000000-0000-0000-0000-0000000071c2';
+select t.ok((select ai_check_kind = 'still' from rubric_criteria where id = '00000000-0000-0000-0000-0000000071c1'),
+            'lines are still checks by default');
+select t.ok(t.fails($$update rubric_criteria set ai_check_kind = 'sound' where id = '00000000-0000-0000-0000-0000000071c1'$$),
+            'only still and movement checks exist');
 
 insert into module_assignments (id, user_id, module_id, module_version_id, source, status) values
   ('00000000-0000-0000-0000-0000000071d1', 'aaaaaaaa-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000007e1',
@@ -46,6 +52,8 @@ select t.ok((select count(*) = 1 from ai_practical_checks where submission_id = 
             'submission queues one AI check');
 select t.ok((select jsonb_array_length(criteria_snapshot) = 2
                     and criteria_snapshot -> 0 ->> 'step' = 'cutlery'
+                    and criteria_snapshot -> 0 ->> 'kind' = 'still'
+                    and criteria_snapshot -> 1 ->> 'kind' = 'movement'
                     and steps_snapshot -> 1 ->> 'key' = 'glass'
                     and (steps_snapshot -> 1 ->> 'start')::numeric = 31.3
              from ai_practical_checks where submission_id = current_setting('t.sub7')::uuid),
@@ -59,6 +67,8 @@ update media_files set status = 'ready', duration_seconds = 62 where id = '00000
 set role service_role;
 select t.ok((select count(*) = 1 and min(object_key) = 'cfuid1' and min(duration_seconds) = 62
                     and min(settings ->> 'fps') = '1'
+                    and min(settings ->> 'movement_fps') = '4'
+                    and min(settings ->> 'movement_prompt_version') = 'practical-motion-v1'
              from ai_claim_practical_checks(5)), 'claimed once the video is ready, with the frame settings');
 select t.ok((select count(*) = 0 from ai_claim_practical_checks(5)), 'a running check is not claimed twice');
 select set_config('t.chk7', (select id::text from ai_practical_checks where submission_id = current_setting('t.sub7')::uuid), false);
