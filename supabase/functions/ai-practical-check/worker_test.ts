@@ -1,8 +1,8 @@
 // deno test supabase/functions/ai-practical-check   (no network)
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { frameTimes, planSegments } from "./frames.ts";
+import { frameTimes, movementWindows, planSegments } from "./frames.ts";
 import { createSegmentChecker, normalise } from "./provider.ts";
-import { type ClaimedPracticalCheck, handle, processCheck, type PracticalWorkerDeps } from "./worker.ts";
+import { type ClaimedPracticalCheck, combineWindows, handle, processCheck, type PracticalWorkerDeps } from "./worker.ts";
 
 const crit = (id: string, step: string | null) => ({ criterion_id: id, title: `Line ${id}`, ai_criteria: `Standard ${id}`, step });
 const settings = { fps: 1, maxFrames: 90 };
@@ -155,4 +155,91 @@ Deno.test("worker: needs the secret", async () => {
   const { d } = deps();
   const res = await handle(new Request("http://x", { method: "POST", headers: { Authorization: "Bearer nope" } }), d);
   assertEquals(res.status, 401);
+});
+
+Deno.test("movement lines are split into short overlapping windows with more frames", () => {
+  const steps = [{ key: "nod", title: "Nod", start: 2 }, { key: "end", title: "End", start: 6 }];
+  const { segments } = planSegments(
+    [crit("a", "nod"), { ...crit("b", "nod"), kind: "movement" as const }, { ...crit("c", null), kind: "movement" as const }],
+    steps, 10, { ...settings, movement: { fps: 4, windowSeconds: 3, maxWindows: 12 } },
+  );
+  assertEquals(segments.map((s) => [s.step, s.kind, s.start, s.end, s.criteria.map((c) => c.criterion_id), s.times.length]), [
+    ["nod", "still", 2, 6, ["a"], 4],
+    ["nod", "movement", 2, 5, ["b"], 12],
+    ["nod", "movement", 3, 6, ["b"], 12],
+    [null, "movement", 0, 3, ["c"], 12],
+    [null, "movement", 2.3, 5.3, ["c"], 12],
+    [null, "movement", 4.7, 7.7, ["c"], 12],
+    [null, "movement", 7, 10, ["c"], 12],
+  ]);
+});
+
+Deno.test("movement windows: short spans stay whole, long ones get wider windows instead of more", () => {
+  const m = { fps: 4, windowSeconds: 3, maxWindows: 12 };
+  assertEquals(movementWindows(1, 3, m), [[1, 3]]);
+  const long = movementWindows(0, 100, m);
+  assertEquals(long.length, 12);
+  assertEquals([long[0][0], long[11][1]], [0, 100]);
+  assert(long.every(([a, b], i) => b - a >= 3 && (i === 0 || a < long[i - 1][1]))); // overlapping
+});
+
+Deno.test("movement defaults: 3 s windows at 4 frames a second", () => {
+  const { segments } = planSegments([{ ...crit("a", null), kind: "movement" as const }], [], 3, settings);
+  assertEquals(segments.map((s) => s.times.length), [12]);
+});
+
+Deno.test("a movement line passes if any window shows it, else the first redo, else unsure", () => {
+  const r = (verdict: "pass" | "redo" | "unsure", note = "") => ({ criterion_id: "x", verdict, at_seconds: null, note });
+  assertEquals(combineWindows("x", [r("redo", "no nod"), r("pass"), r("unsure")]).verdict, "pass");
+  assertEquals(combineWindows("x", [r("unsure"), r("redo", "no nod"), r("redo", "later")]).note, "no nod");
+  assertEquals(combineWindows("x", [r("unsure")]).verdict, "unsure");
+  assertEquals(combineWindows("x", []).verdict, "unsure");
+});
+
+Deno.test("worker: movement lines use the movement prompt and settings, one call per window", async () => {
+  const prompts: string[] = [];
+  const { d, completed } = deps({
+    checkSegment: (input) => {
+      prompts.push(`${input.promptVersion}:${input.frames.length}`);
+      const motion = input.promptVersion === "practical-motion-v1";
+      return Promise.resolve({
+        usable: true,
+        // Only the last window sees the movement.
+        results: input.lines.map((l) => ({
+          criterion_id: l.criterion_id,
+          verdict: motion && input.frames[0].t < 7 ? "redo" as const : "pass" as const,
+          at_seconds: null, note: "",
+        })),
+        reasons: [], raw: {}, usage: { input: 1, output: 1 }, model: "m",
+      });
+    },
+  });
+  const c: ClaimedPracticalCheck = {
+    ...claimed,
+    criteria: [crit("a", "s1"), { ...crit("b", "s2"), kind: "movement" }],
+    settings: { ...claimed.settings, movement_fps: 3, movement_window_seconds: 3, movement_max_windows: 12 },
+  };
+  assert(await processCheck(c, d));
+  assertEquals(prompts.sort(), ["practical-motion-v1:9", "practical-motion-v1:9", "practical-motion-v1:9", "practical-v1:4"]);
+  assertEquals((completed.c1.raw as { kind: string }[]).map((r) => r.kind), ["still", "movement", "movement", "movement"]);
+  assertEquals((completed.c1.results as { verdict: string }[]).map((r) => r.verdict), ["pass", "pass"]);
+});
+Deno.test("the movement prompt asks for an observation before the verdict, and keeps it", async () => {
+  let sent: Record<string, unknown> = {};
+  const check = createSegmentChecker({
+    complete: (body) => {
+      sent = body;
+      return Promise.resolve({
+        choices: [{ message: { content: '{"video_usable":true,"right_task":true,"findings":[{"key":"l1","observation":"Head dips at 16.4s and comes back.","verdict":"pass","at_seconds":16.4,"note":""}]}' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 10 },
+      });
+    },
+  }, "m");
+  const out = await check({ promptVersion: "practical-motion-v1", moduleTitle: "T", setup: null, stepTitle: "S", stepHint: null,
+    lines: [lines[0]], frames: [{ t: 16, dataUrl: "x" }, { t: 16.4, dataUrl: "y" }, { t: 17, dataUrl: "z" }] });
+  const messages = sent.messages as { content: unknown }[];
+  assert((messages[0].content as string).includes("MOVEMENT"));
+  assert(((messages[1].content as { text?: string }[])[0].text ?? "").includes('"observation"'));
+  assertEquals(out.results[0].verdict, "pass");
+  assertEquals((out.raw as { findings: { observation: string }[] }).findings[0].observation, "Head dips at 16.4s and comes back.");
 });

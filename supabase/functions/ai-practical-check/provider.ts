@@ -15,6 +15,8 @@ export const SegmentOutputSchema = z.object({
   right_task: z.boolean().default(true),
   findings: z.array(z.object({
     key: z.string(),
+    /** Movement prompt: what the body part did, written before the verdict. Kept in raw. */
+    observation: z.string().optional(),
     verdict: z.enum(["pass", "redo", "unsure"]),
     at_seconds: z.number().nullable().default(null),
     note: z.string().default(""),
